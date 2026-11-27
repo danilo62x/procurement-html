@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Mapa comparativo — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let tab = 0;
+    let inviteSearch = '';
+
+    function getId() {
+      return new URLSearchParams(window.location.search).get('id') || '';
+    }
+
+    function handleChoose(quote, supplierId) {
+      const t = UI.t;
+      UI.openWinnerDialog(quote, PR.get().suppliers, supplierId, function (sid, note) {
+        const res = PR.chooseWinner(quote.id, sid, note);
+        if (res.ok) { UI.notify(t('winner.success'), 'success'); window.renderPage(); return; }
+        if (res.reason === 'justificativa') {
+          const cheapest = Query.supplierById(PR.get().suppliers, res.cheapestId);
+          UI.notify(t('winner.noteRequiredToast', { name: cheapest ? cheapest.name : '—' }), 'warning');
+          return;
+        }
+        if (res.reason === 'semProposta') { UI.notify(t('winner.noBidToast'), 'error'); return; }
+        UI.notify(t('common.error'), 'error');
+      });
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = PR.get();
+      const quote = Query.quoteBySlug(st.quotes, getId());
+
+      if (!quote) {
+        UI.setTitle(t('quotes.notFound'));
+        document.getElementById('page').innerHTML = UI.emptyState({
+          icon: 'scale', title: t('quotes.notFound'), description: t('quotes.notFoundDesc'),
+          action: '<a href="app-cotacoes.html" class="rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-brand-600">' + t('quotes.backToList') + '</a>',
+        });
+        return;
+      }
+
+      UI.setTitle(quote.code);
+      const now = new Date();
+      const map = Query.comparisonMap(quote);
+      const cat = Query.categoryById(st.categories, quote.categoryId);
+      const winner = Query.supplierById(st.suppliers, quote.winnerId);
+      const left = Query.daysUntil(quote.closesAt, now);
+      const editable = quote.status === 'aberta';
+      const relatedOrders = st.orders.filter(function (o) { return o.quoteId === quote.id; });
+
+      const matrixTab = UI.comparisonMatrix(quote, st.suppliers, st.items, quote.status !== 'cancelada');
+      const inviteTab = UI.invitePanel(quote, st.suppliers, st.orders, inviteSearch, !editable);
+      const requestsTab = '<ul class="space-y-3">' +
+        quote.requestIds.map(function (rid) {
+          const req = Query.requestById(st.requests, rid);
+          if (!req) return '';
+          return '<li><a href="app-requisicao.html?id=' + rid + '" class="flex items-center justify-between gap-3 rounded-lg border border-themed px-4 py-3 transition hover:bg-gray-50 dark:hover:bg-gray-800">' +
+            '<span class="min-w-0"><span class="block text-sm font-medium text-heading">' + esc(req.code) + '</span><span class="block truncate text-xs text-muted">' + esc(req.justification) + '</span></span>' +
+            icon('chevron-right', { size: 16, className: 'shrink-0 text-muted' }) + '</a></li>';
+        }).join('') +
+        (relatedOrders.length > 0
+          ? '<li class="pt-3"><p class="mb-2 text-sm font-semibold text-heading">' + t('quotes.ordersTitle') + '</p><ul class="space-y-2">' +
+            relatedOrders.map(function (o) {
+              return '<li><a href="app-pedidos.html" class="flex items-center justify-between gap-3 rounded-lg border border-themed px-4 py-2.5 text-sm transition hover:bg-gray-50 dark:hover:bg-gray-800">' +
+                '<span class="font-medium text-heading">' + esc(o.code) + '</span><span class="text-xs text-muted">' + UI.fmtDate(o.issuedAt) + '</span></a></li>';
+            }).join('') + '</ul></li>'
+          : '');
+
+      const actions = '<div class="flex flex-wrap gap-2">' +
+        (quote.publicCall ? '<a href="oportunidade.html?slug=' + encodeURIComponent(quote.slug) + '" class="flex h-11 items-center gap-2 rounded-lg border border-themed px-4 text-sm font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' + icon('external-link', { size: 16 }) + t('quotes.viewPublic') + '</a>' : '') +
+        (quote.status === 'encerrada' && quote.winnerId !== null ? '<button type="button" id="quote-issue" class="flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' + icon('truck', { size: 16 }) + t('quotes.issueOrder') + '</button>' : '') +
+        (editable ? '<button type="button" id="quote-cancel" class="flex h-11 items-center gap-2 rounded-lg border border-themed px-4 text-sm font-medium text-error-600 transition hover:bg-error-50 dark:hover:bg-error-500/10">' + icon('x-circle', { size: 16 }) + t('quotes.cancel') + '</button>' : '') +
+        '</div>';
+
+      const header = UI.pageHeader({
+        title: quote.title, subtitle: quote.code + ' · ' + t('quotes.openedOn', { date: UI.fmtDate(quote.openedAt) }),
+        crumbs: [{ label: t('appNav.dashboard'), href: 'app.html' }, { label: t('appNav.quotes'), href: 'app-cotacoes.html' }, { label: quote.code }],
+        action: actions,
+      });
+
+      const stats = '<div class="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">' +
+        '<div class="surface-card rounded-2xl border p-4"><p class="text-xs text-muted">' + t('common.status') + '</p><div class="mt-2">' + UI.quoteStatusPill(quote.status) + '</div>' +
+        (quote.status === 'aberta' ? '<p class="mt-2 text-xs text-muted">' + (left < 0 ? t('quotes.expired') : t('quotes.closesIn', { count: Math.max(0, left), date: UI.fmtDate(quote.closesAt) })) + '</p>' : '') + '</div>' +
+        '<div class="surface-card rounded-2xl border p-4"><p class="text-xs text-muted">' + t('quotes.category') + '</p><p class="mt-2 flex items-center gap-2 text-sm font-semibold text-heading">' + (cat ? icon(cat.icon, { size: 16 }) : '') + esc(cat ? cat.name : '—') + '</p><p class="mt-2 text-xs text-muted">' + t('quotes.itemsLine', { count: quote.lines.length }) + '</p></div>' +
+        '<div class="surface-card rounded-2xl border p-4"><p class="text-xs text-muted">' + t('quotes.responded2') + '</p><p class="mt-2 text-xl font-bold text-heading">' + Query.respondedCount(quote) + '<span class="text-sm font-normal text-muted"> / ' + quote.supplierIds.length + '</span></p><p class="mt-1 text-xs text-muted">' + t('quotes.respondedHint') + '</p></div>' +
+        '<div class="surface-card rounded-2xl border p-4"><p class="text-xs text-muted">' + (quote.winnerId !== null ? t('quotes.savings') : t('quotes.potential')) + '</p><p class="mt-2 text-xl font-bold text-success-600 dark:text-success-500">' + UI.fmt(map.savings) + '</p><p class="mt-1 text-xs text-muted">' + t('quotes.savingsHint') + '</p></div></div>';
+
+      const winnerBanner = winner
+        ? '<div class="mb-6 rounded-2xl border border-brand-200 bg-brand-50 p-5 dark:border-brand-500/30 dark:bg-brand-500/10"><div class="flex flex-wrap items-start gap-3">' +
+          '<span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-500 text-white">' + icon('trophy', { size: 20 }) + '</span>' +
+          '<div class="min-w-0 flex-1"><p class="text-sm font-semibold text-heading">' + t('quotes.winnerIs', { name: esc(winner.name) }) + '</p>' +
+          '<p class="mt-1 text-xs text-muted">' + (map.chosenTotal !== null ? t('quotes.winnerTotal', { value: UI.fmt(map.chosenTotal) }) : t('map.incompleteTotal')) +
+          (map.cheapestSupplierId !== null && map.cheapestSupplierId !== winner.id ? ' · ' + t('quotes.notCheapest') : '') + '</p>' +
+          (quote.winnerNote ? '<p class="mt-3 rounded-lg border border-themed bg-white/70 px-3 py-2 text-sm text-body dark:bg-gray-900/40"><span class="block text-xs font-medium text-muted">' + t('quotes.winnerNoteLabel') + '</span>' + esc(quote.winnerNote) + '</p>' : '') +
+          '</div></div></div>'
+        : '';
+
+      document.getElementById('page').innerHTML = header + stats + winnerBanner +
+        '<div class="surface-card rounded-2xl border p-5">' + UI.tabs([
+          { label: t('quotes.tabMap'), icon: 'table', content: matrixTab },
+          { label: t('quotes.tabSuppliers', { count: quote.supplierIds.length }), icon: 'handshake', content: inviteTab },
+          { label: t('quotes.tabOrigin'), icon: 'clipboard', content: requestsTab },
+        ], tab) + '</div>';
+
+      const el = document.getElementById('page');
+      el.querySelectorAll('[data-action="choose-winner"]').forEach(function (btn) {
+        btn.addEventListener('click', function () { handleChoose(quote, Number(btn.getAttribute('data-supplier'))); });
+      });
+      el.querySelectorAll('[data-action="invite-add"]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const sid = Number(btn.getAttribute('data-supplier'));
+          const res = PR.inviteSupplier(quote.id, sid);
+          if (res.ok) { UI.notify(t('invite.added'), 'success'); window.renderPage(); return; }
+          const supplier = Query.supplierById(st.suppliers, sid);
+          UI.notify(t('invite.block.' + res.reason, { name: supplier ? supplier.name : '—' }), 'warning');
+        });
+      });
+      el.querySelectorAll('[data-action="invite-remove"]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          PR.uninviteSupplier(quote.id, Number(btn.getAttribute('data-supplier')));
+          UI.notify(t('invite.removed'), 'success');
+          window.renderPage();
+        });
+      });
+      const inviteSearchInput = el.querySelector('[data-invite-search]');
+      if (inviteSearchInput) {
+        inviteSearchInput.addEventListener('input', function (e) {
+          const caret = e.target.selectionStart;
+          inviteSearch = e.target.value;
+          window.renderPage();
+          const next = document.querySelector('[data-invite-search]');
+          if (next) { next.focus(); try { next.setSelectionRange(caret, caret); } catch (_) {} }
+        });
+      }
+      const issueBtn = el.querySelector('#quote-issue');
+      if (issueBtn) issueBtn.addEventListener('click', function () {
+        const res = PR.issueOrder(quote.id);
+        if (res.ok) { UI.notify(t('quotes.orderIssued'), 'success'); window.location.href = 'app-pedidos.html'; return; }
+        UI.notify(t('common.error'), 'error');
+      });
+      const cancelBtn = el.querySelector('#quote-cancel');
+      if (cancelBtn) cancelBtn.addEventListener('click', function () {
+        PR.cancelQuote(quote.id);
+        UI.notify(t('quotes.cancelled'), 'warning');
+        window.renderPage();
+      });
+      window.onTabChange = function (i) { tab = i; };
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Pedidos — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const STATUSES = ['emitido', 'parcial', 'recebido', 'atrasado', 'cancelado'];
+    const PAGE_SIZE = 8;
+    let search = '';
+    let status = 'all';
+    let supplierFilter = 'all';
+    let page = 1;
+
+    function lastReceipt(order) {
+      if (!order.receipts.length) return null;
+      return order.receipts.reduce(function (a, b) { return new Date(b.at) > new Date(a.at) ? b : a; }).at;
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('orders.title'));
+
+      const st = PR.get();
+      const now = new Date();
+      const term = search.trim().toLowerCase();
+
+      const rows = st.orders
+        .map(function (o) { return { order: o, status: Query.effectiveOrderStatus(o, now), progress: Query.orderProgress(o, now), supplier: Query.supplierById(st.suppliers, o.supplierId) }; })
+        .filter(function (r) { return status === 'all' || r.status === status; })
+        .filter(function (r) { return supplierFilter === 'all' || r.order.supplierId === Number(supplierFilter); })
+        .filter(function (r) { return !term || r.order.code.toLowerCase().indexOf(term) !== -1 || (r.supplier && r.supplier.name.toLowerCase().indexOf(term) !== -1); })
+        .sort(function (a, b) { return new Date(b.order.issuedAt) - new Date(a.order.issuedAt); });
+
+      const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+      if (page > totalPages) page = totalPages;
+      const current = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+      const filtered = search !== '' || status !== 'all' || supplierFilter !== 'all';
+
+      const usedSuppliers = Array.from(new Set(st.orders.map(function (o) { return o.supplierId; })))
+        .map(function (sid) { return Query.supplierById(st.suppliers, sid); })
+        .filter(Boolean)
+        .sort(function (a, b) { return a.name.localeCompare(b.name); });
+
+      const header = UI.pageHeader({ title: t('orders.title'), subtitle: t('orders.subtitle') });
+
+      const filters = UI.filterBar({
+        search: true, searchValue: search, searchPlaceholder: t('orders.searchPlaceholder'),
+        children:
+          UI.filterSelect({ name: 'status', label: t('common.status'), value: status, options: [{ value: 'all', label: t('common.all') }].concat(STATUSES.map(function (s) { return { value: s, label: t('orderStatus.' + s) }; })) }) +
+          UI.filterSelect({ name: 'supplier', label: t('orders.supplier'), value: supplierFilter, options: [{ value: 'all', label: t('common.all') }].concat(usedSuppliers.map(function (s) { return { value: String(s.id), label: s.name }; })) }),
+        action: '<span class="text-sm text-muted">' + t('orders.showing', { count: rows.length }) + '</span>',
+      });
+
+      let body;
+      if (rows.length === 0) {
+        body = UI.emptyState({
+          icon: 'truck', title: t('orders.emptyTitle'), description: filtered ? t('orders.emptyFiltered') : t('orders.emptyDesc'),
+          action: filtered ? '<button type="button" id="orders-clear" class="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-600">' + t('common.clearFilters') + '</button>' : '',
+        });
+      } else {
+        const rowsHtml = current.map(function (row) {
+          const o = row.order, st2 = row.status, progress = row.progress, sup = row.supplier;
+          const quote = Query.quoteById(st.quotes, o.quoteId);
+          const lr = lastReceipt(o);
+          return '<tr class="border-b border-themed last:border-0"><td class="px-4 py-3">' +
+            '<span class="block font-medium text-heading">' + esc(o.code) + '</span>' +
+            (quote ? '<a href="app-cotacao.html?id=' + quote.id + '" class="mt-0.5 block text-xs text-brand-600 hover:underline dark:text-brand-400">' + esc(quote.code) + '</a>' : '') + '</td>' +
+            '<td class="px-4 py-3"><span class="block text-body">' + esc(sup ? sup.name : '—') + '</span><span class="mt-0.5 block text-xs text-muted">' + t('orders.issuedOn', { date: UI.fmtDate(o.issuedAt) }) + '</span></td>' +
+            '<td class="px-4 py-3 text-right font-semibold text-heading">' + UI.fmt(progress.total) + '</td>' +
+            '<td class="px-4 py-3"><span class="block text-body">' + UI.fmtDate(o.dueAt) + '</span><span class="mt-0.5 block text-xs ' + (st2 === 'atrasado' ? 'text-error-600 dark:text-error-500' : 'text-muted') + '">' +
+            (st2 === 'recebido' ? (lr ? t('orders.receivedOn', { date: UI.fmtDate(lr) }) : t('orderStatus.recebido')) : st2 === 'cancelado' ? t('orders.cancelledLine') : progress.daysLeft < 0 ? t('orders.lateBy', { count: Math.abs(progress.daysLeft) }) : t('orders.dueIn', { count: progress.daysLeft })) +
+            '</span></td>' +
+            '<td class="px-4 py-3">' + UI.orderProgressBar(progress) + '</td>' +
+            '<td class="px-4 py-3">' + UI.orderStatusPill(st2) + (o.rating !== null ? '<span class="mt-1.5 block">' + UI.ratingStars(o.rating, undefined, 12) + '</span>' : '') + '</td>' +
+            '<td class="px-4 py-3"><div class="flex items-center justify-end gap-2">' +
+            (st2 !== 'recebido' && st2 !== 'cancelado' ? '<button type="button" data-receive="' + o.id + '" class="flex h-8 items-center gap-1.5 rounded-lg bg-brand-500 px-3 text-xs font-medium text-white transition hover:bg-brand-600">' + icon('inbox', { size: 13 }) + t('orders.receive') + '</button>' : '') +
+            (st2 === 'recebido' ? '<button type="button" data-rate="' + o.id + '" class="flex h-8 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' + icon('star', { size: 13 }) + (o.rating === null ? t('orders.rate') : t('orders.rerate')) + '</button>' : '') +
+            '</div></td></tr>';
+        }).join('');
+
+        body = '<div class="surface-card overflow-hidden rounded-xl border"><div class="overflow-x-auto"><table class="w-full min-w-max text-sm">' +
+          '<thead><tr class="border-b border-themed text-xs tracking-wide text-muted uppercase">' +
+          '<th class="px-4 py-3 text-left">' + t('orders.code') + '</th><th class="px-4 py-3 text-left">' + t('orders.supplier') +
+          '</th><th class="px-4 py-3 text-right">' + t('orders.value') + '</th><th class="px-4 py-3 text-left">' + t('orders.due') +
+          '</th><th class="px-4 py-3 text-left">' + t('orders.receipt') + '</th><th class="px-4 py-3 text-left">' + t('common.status') +
+          '</th><th class="px-4 py-3 text-right">' + t('common.actions') + '</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div></div>' +
+          '<div class="mt-5">' + UI.pagination(page, totalPages) + '</div>';
+      }
+
+      document.getElementById('page').innerHTML = header + filters + body;
+
+      const el = document.getElementById('page');
+      const searchInput = el.querySelector('[data-filter-search]');
+      if (searchInput) {
+        searchInput.addEventListener('input', function (e) {
+          const caret = e.target.selectionStart;
+          search = e.target.value; page = 1;
+          window.renderPage();
+          const next = document.querySelector('[data-filter-search]');
+          if (next) { next.focus(); try { next.setSelectionRange(caret, caret); } catch (_) {} }
+        });
+      }
+      el.querySelectorAll('[data-filter]').forEach(function (select) {
+        select.addEventListener('change', function (e) {
+          const name = select.getAttribute('data-filter');
+          if (name === 'status') status = e.target.value; else supplierFilter = e.target.value;
+          page = 1;
+          window.renderPage();
+        });
+      });
+      const clear = el.querySelector('#orders-clear');
+      if (clear) clear.addEventListener('click', function () { search = ''; status = 'all'; supplierFilter = 'all'; page = 1; window.renderPage(); });
+      window.onPageChange = function (p) { page = Math.max(1, Math.min(totalPages, p)); window.renderPage(); };
+
+      el.querySelectorAll('[data-receive]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const order = st.orders.find(function (o) { return o.id === Number(btn.getAttribute('data-receive')); });
+          if (!order) return;
+          UI.openReceiveDialog(order, st.items, function (entries) {
+            const res = PR.receiveOrder(order.id, entries);
+            if (res.ok) { UI.notify(t('receive.success'), 'success'); window.renderPage(); return; }
+            if (res.reason === 'quantidade') {
+              const item = Query.itemById(st.items, res.itemId);
+              UI.notify(t('receive.overPending', { item: item ? item.name : '—', pending: res.pending, given: res.given }), 'error');
+              return;
+            }
+            UI.notify(t('common.error'), 'error');
+          });
+        });
+      });
+      el.querySelectorAll('[data-rate]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const order = st.orders.find(function (o) { return o.id === Number(btn.getAttribute('data-rate')); });
+          if (!order) return;
+          UI.openRateDialog(order, function (rating) {
+            const res = PR.rateOrder(order.id, rating);
+            if (res.ok) { UI.notify(t('orders.rated'), 'success'); window.renderPage(); return; }
+            UI.notify(t('orders.rateOnlyReceived'), 'error');
+          });
+        });
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Política de compras — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="public">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const RULES = ['competition', 'documents', 'confidential', 'deadline', 'payment', 'audit'];
+    const RULE_ICONS = { competition: 'scale', documents: 'file-text', confidential: 'lock', deadline: 'clock', payment: 'banknote', audit: 'shield-check' };
+    let openFaq = Data.POLICY_FAQ[0];
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('policy.title'));
+      const company = Data.COMPANY;
+      const channel = Data.CHANNEL;
+
+      const rules = RULES.map(function (r) {
+        return '<div class="surface-card rounded-2xl border p-5">' +
+          '<span class="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-500 dark:bg-brand-500/15">' + icon(RULE_ICONS[r], { size: 20 }) + '</span>' +
+          '<h3 class="mt-4 text-sm font-semibold text-heading">' + t('policy.rules.' + r + '.title') + '</h3>' +
+          '<p class="mt-2 text-sm text-muted">' + t('policy.rules.' + r + '.desc') + '</p></div>';
+      }).join('');
+
+      const conflicts = ['relative', 'gift', 'partner', 'former'].map(function (k) {
+        return '<li class="flex gap-3 text-sm">' + icon('alert-triangle', { size: 16, className: 'mt-0.5 shrink-0 text-warning-500' }) +
+          '<span class="text-body">' + t('policy.conflict.' + k) + '</span></li>';
+      }).join('');
+
+      const faq = Data.POLICY_FAQ.map(function (q) {
+        const isOpen = openFaq === q;
+        return '<li class="surface-card overflow-hidden rounded-xl border">' +
+          '<button type="button" data-faq="' + q + '" aria-expanded="' + isOpen + '" class="flex w-full items-center justify-between gap-3 px-5 py-4 text-left">' +
+          '<span class="text-sm font-medium text-heading">' + t('policy.faq.' + q + '.q') + '</span>' +
+          icon(isOpen ? 'chevron-up' : 'chevron-down', { size: 16, className: 'shrink-0 text-muted' }) + '</button>' +
+          (isOpen ? '<p class="border-t border-themed px-5 py-4 text-sm text-muted">' + t('policy.faq.' + q + '.a') + '</p>' : '') + '</li>';
+      }).join('');
+
+      document.getElementById('page').innerHTML =
+        '<section class="relative overflow-hidden bg-gradient-to-br from-gray-900 to-brand-900">' +
+        '<div class="absolute inset-0 opacity-40"><div class="absolute -bottom-24 -left-16 h-80 w-80 rounded-full bg-brand-500/40 blur-3xl"></div></div>' +
+        '<div class="relative mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">' +
+        '<h1 class="text-title-sm font-bold text-white sm:text-title-md">' + t('policy.title') + '</h1>' +
+        '<p class="mt-3 max-w-2xl text-base text-white/80">' + t('policy.subtitle') + '</p></div></section>' +
+
+        '<section class="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">' +
+        '<h2 class="text-title-sm font-bold text-heading">' + t('policy.rulesTitle') + '</h2>' +
+        '<div class="mt-8 grid gap-5 md:grid-cols-2">' + rules + '</div></section>' +
+
+        '<section class="border-y border-themed surface-card"><div class="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">' +
+        '<div class="grid gap-8 md:grid-cols-2 md:items-start">' +
+        '<div><h2 class="text-title-sm font-bold text-heading">' + t('policy.conflictTitle') + '</h2>' +
+        '<p class="mt-3 text-sm text-muted">' + t('policy.conflictDesc') + '</p>' +
+        '<ul class="mt-5 space-y-3">' + conflicts + '</ul></div>' +
+        '<div class="rounded-2xl border border-themed bg-brand-50 p-6 dark:bg-brand-500/10">' +
+        '<span class="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-500 text-white">' + icon('phone', { size: 20 }) + '</span>' +
+        '<h2 class="mt-4 text-base font-semibold text-heading">' + t('policy.channelTitle') + '</h2>' +
+        '<p class="mt-2 text-sm text-muted">' + t('policy.channelDesc') + '</p>' +
+        '<dl class="mt-5 space-y-2 text-sm">' +
+        '<div class="flex items-center gap-2">' + icon('mail', { size: 15, className: 'text-muted' }) + '<dd class="font-medium text-heading">' + esc(channel.email) + '</dd></div>' +
+        '<div class="flex items-center gap-2">' + icon('phone', { size: 15, className: 'text-muted' }) + '<dd class="font-medium text-heading">' + esc(channel.phone) + '</dd></div></dl>' +
+        '<p class="mt-4 text-xs text-muted">' + t('policy.channelAnonymous') + '</p></div></div></div></section>' +
+
+        '<section class="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">' +
+        '<h2 class="text-title-sm font-bold text-heading">' + t('policy.faqTitle') + '</h2>' +
+        '<ul class="mt-8 space-y-3">' + faq + '</ul>' +
+        '<div class="mt-10 rounded-2xl border border-themed p-6 text-center">' +
+        '<p class="text-sm text-muted">' + t('policy.footerNote', { company: esc(company.legalName) }) + '</p>' +
+        '<a href="cadastro-fornecedor.html" class="mt-4 inline-flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' +
+        t('policy.footerCta') + icon('arrow-right', { size: 16 }) + '</a></div></section>';
+
+      document.querySelectorAll('[data-faq]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const q = btn.getAttribute('data-faq');
+          openFaq = openFaq === q ? null : q;
+          window.renderPage();
+        });
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

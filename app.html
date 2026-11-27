@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Visão geral — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.49.1/dist/apexcharts.min.js"></script>
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let charts = [];
+    window.onThemeChange = function () { window.renderPage(); };
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('dashboard.title'));
+
+      charts.forEach(function (c) { try { c.destroy(); } catch (_) {} });
+      charts = [];
+
+      const st = PR.get();
+      const now = new Date();
+
+      const openCount = Query.openRequests(st.requests).length;
+      const pending = Query.awaitingApproval(st.requests);
+      const running = Query.openQuotes(st.quotes);
+      const savings = Query.savingsInWindow(st.quotes, 30, now);
+      const cycle = Query.avgPurchaseDays(st.orders, st.quotes, st.requests);
+      const late = Query.lateOrders(st.orders, now);
+      const spend = Query.spendByCategory(st.orders, st.items, st.categories);
+      const budgets = Query.budgetStates(st.costCenters, st.requests, st.orders, st.quotes, st.items);
+      const overBudget = budgets.filter(function (b) { return b.over; });
+
+      const header = UI.pageHeader({
+        title: t('dashboard.title'),
+        subtitle: t('dashboard.subtitle'),
+        action: '<a href="app-cotacoes.html" class="flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' +
+          icon('scale', { size: 17 }) + t('dashboard.goQuotes') + '</a>',
+      });
+
+      const kpis = '<div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">' +
+        UI.kpiCard({ title: t('dashboard.kpi.openRequests'), value: openCount, icon: 'clipboard', accent: 'brand', hint: t('dashboard.kpi.openRequestsHint', { count: pending.length }) }) +
+        UI.kpiCard({ title: t('dashboard.kpi.runningQuotes'), value: running.length, icon: 'scale', accent: 'info', hint: t('dashboard.kpi.runningQuotesHint', { count: running.reduce(function (s, q) { return s + Query.respondedCount(q); }, 0) }) }) +
+        UI.kpiCard({ title: t('dashboard.kpi.savings'), value: UI.fmt(savings), icon: 'trending-down', accent: 'success', hint: t('dashboard.kpi.savingsHint') }) +
+        UI.kpiCard({ title: t('dashboard.kpi.cycle'), value: t('dashboard.kpi.cycleValue', { count: cycle }), icon: 'clock', accent: 'warning', hint: t('dashboard.kpi.cycleHint') }) +
+        '</div>';
+
+      const budgetAlert = overBudget.length > 0
+        ? '<div class="mt-6 flex items-start gap-3 rounded-xl border border-error-200 bg-error-50 px-4 py-3 dark:border-error-500/30 dark:bg-error-500/10">' +
+          icon('alert-triangle', { size: 18, className: 'mt-0.5 shrink-0 text-error-500' }) +
+          '<div><p class="text-sm font-semibold text-error-600 dark:text-error-500">' + t('dashboard.budgetAlertTitle', { count: overBudget.length }) + '</p>' +
+          '<p class="mt-0.5 text-xs text-error-600/90 dark:text-error-500/90">' +
+          overBudget.map(function (b) { const cc = Query.costCenterById(st.costCenters, b.costCenterId); return cc ? cc.code : ''; }).filter(Boolean).join(', ') +
+          '</p></div></div>'
+        : '';
+
+      const budgetRows = budgets.map(function (b) {
+        const cc = Query.costCenterById(st.costCenters, b.costCenterId);
+        return cc ? UI.budgetBar(cc, b, true) : '';
+      }).join('<div class="h-5"></div>');
+
+      const middle = '<div class="mt-6 grid gap-6 xl:grid-cols-3">' +
+        '<div class="surface-card rounded-2xl border p-5 xl:col-span-2">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('dashboard.spendTitle') + '</h2>' +
+        '<p class="mt-1 mb-4 text-xs text-muted">' + t('dashboard.spendSubtitle') + '</p>' +
+        (spend.length ? '<div id="spend-chart"></div>' : UI.emptyState({ icon: 'chart', title: t('dashboard.noSpend'), description: t('dashboard.noSpendDesc') })) +
+        '</div>' +
+        '<div class="surface-card rounded-2xl border p-5"><div class="flex items-center justify-between gap-2">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('dashboard.budgetTitle') + '</h2>' +
+        '<a href="app-configuracoes.html" class="text-xs font-medium text-brand-600 dark:text-brand-400">' + t('common.viewAll') + '</a></div>' +
+        '<div class="mt-4 space-y-5">' + budgetRows + '</div></div></div>';
+
+      const awaitingList = pending.length === 0
+        ? UI.emptyState({ icon: 'check-circle', title: t('dashboard.awaitingEmpty'), description: t('dashboard.awaitingEmptyDesc') })
+        : '<ul class="divide-y divide-themed">' + pending.slice(0, 6).map(function (r) {
+            const state = Query.approvalState(r, st.members, st.items);
+            return '<li><a href="app-requisicao.html?id=' + r.id + '" class="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-800">' +
+              '<div class="min-w-0"><p class="truncate text-sm font-medium text-heading">' + esc(r.code) + '</p>' +
+              '<p class="mt-0.5 truncate text-xs text-muted">' + esc(r.justification) + '</p>' +
+              '<p class="mt-1 text-xs text-warning-600 dark:text-warning-500">' + t('dashboard.awaitingRole', { role: state.nextRole ? t('roles.' + state.nextRole) : '—' }) + '</p></div>' +
+              '<div class="shrink-0 text-right"><p class="text-sm font-semibold text-heading">' + UI.fmt(state.value) + '</p>' +
+              '<p class="mt-1 text-xs text-muted">' + t('dashboard.neededBy', { date: UI.fmtDate(r.neededBy) }) + '</p></div></a></li>';
+          }).join('') + '</ul>';
+
+      const lateList = late.length === 0
+        ? UI.emptyState({ icon: 'truck', title: t('dashboard.lateEmpty'), description: t('dashboard.lateEmptyDesc') })
+        : '<ul class="divide-y divide-themed">' + late.slice(0, 6).map(function (o) {
+            const supplier = Query.supplierById(st.suppliers, o.supplierId);
+            const progress = Query.orderProgress(o, now);
+            return '<li class="px-5 py-3.5"><div class="flex items-start justify-between gap-4">' +
+              '<div class="min-w-0"><p class="truncate text-sm font-medium text-heading">' + esc(o.code) + '</p>' +
+              '<p class="mt-0.5 truncate text-xs text-muted">' + esc(supplier ? supplier.name : '—') + '</p></div>' +
+              '<span class="shrink-0 rounded-full bg-error-50 px-2.5 py-1 text-[11px] font-semibold text-error-600 dark:bg-error-500/15 dark:text-error-500">' +
+              t('dashboard.lateBy', { count: Math.abs(progress.daysLeft) }) + '</span></div>' +
+              '<div class="mt-2">' + UI.orderProgressBar(progress) + '</div></li>';
+          }).join('') + '</ul>';
+
+      const bottom = '<div class="mt-6 grid gap-6 xl:grid-cols-2">' +
+        '<div class="surface-card overflow-hidden rounded-2xl border"><div class="flex items-center justify-between gap-2 border-b border-themed px-5 py-4">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('dashboard.awaitingTitle') + '</h2>' +
+        '<a href="app-requisicoes.html" class="text-xs font-medium text-brand-600 dark:text-brand-400">' + t('common.viewAll') + '</a></div>' + awaitingList + '</div>' +
+        '<div class="surface-card overflow-hidden rounded-2xl border"><div class="flex items-center justify-between gap-2 border-b border-themed px-5 py-4">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('dashboard.lateTitle') + '</h2>' +
+        '<a href="app-pedidos.html" class="text-xs font-medium text-brand-600 dark:text-brand-400">' + t('common.viewAll') + '</a></div>' + lateList + '</div></div>';
+
+      const runningList = running.length === 0
+        ? UI.emptyState({ icon: 'scale', title: t('dashboard.runningEmpty'), description: t('dashboard.runningEmptyDesc') })
+        : '<ul class="divide-y divide-themed">' + running.slice(0, 5).map(function (q) {
+            const left = Query.daysUntil(q.closesAt, now);
+            return '<li><a href="app-cotacao.html?id=' + q.id + '" class="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 hover:bg-gray-50 dark:hover:bg-gray-800">' +
+              '<div class="min-w-0"><p class="truncate text-sm font-medium text-heading">' + esc(q.title) + '</p>' +
+              '<p class="mt-0.5 text-xs text-muted">' + esc(q.code) + ' · ' + t('quotes.respondedOf', { responded: Query.respondedCount(q), invited: q.supplierIds.length }) + '</p></div>' +
+              '<span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ' +
+              (left <= 3 ? 'bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500' : 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400') + '">' +
+              t('opportunities.daysLeft', { count: Math.max(0, left) }) + '</span></a></li>';
+          }).join('') + '</ul>';
+
+      const runningCard = '<div class="surface-card mt-6 overflow-hidden rounded-2xl border"><div class="flex items-center justify-between gap-2 border-b border-themed px-5 py-4">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('dashboard.runningTitle') + '</h2>' +
+        '<a href="app-cotacoes.html" class="text-xs font-medium text-brand-600 dark:text-brand-400">' + t('common.viewAll') + '</a></div>' + runningList + '</div>';
+
+      document.getElementById('page').innerHTML = header + kpis + budgetAlert + middle + bottom + runningCard;
+
+      if (spend.length) {
+        const el = document.getElementById('spend-chart');
+        const instance = UI.spendChart(el, spend);
+        if (instance) charts.push(instance);
+      }
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Oportunidade — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="public">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const CONDITIONS = ['freight', 'invoice', 'warranty', 'sample'];
+
+    function getSlug() {
+      return new URLSearchParams(window.location.search).get('slug') || '';
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = PR.get();
+      const now = new Date();
+      const quote = Query.quoteBySlug(st.quotes, getSlug());
+
+      if (!quote || !quote.publicCall) {
+        UI.setTitle(t('opportunities.notFound'));
+        document.getElementById('page').innerHTML =
+          '<div class="mx-auto max-w-3xl px-4 py-24 sm:px-6 lg:px-8">' +
+          UI.emptyState({
+            icon: 'scale',
+            title: t('opportunities.notFound'),
+            description: t('opportunities.notFoundDesc'),
+            action: '<a href="oportunidades.html" class="rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-brand-600">' + t('opportunities.backToList') + '</a>',
+          }) + '</div>';
+        return;
+      }
+
+      UI.setTitle(quote.title);
+      const cat = Query.categoryById(st.categories, quote.categoryId);
+      const left = Query.daysUntil(quote.closesAt, now);
+      const closed = quote.status !== 'aberta' || left < 0;
+      const eligible = st.suppliers.filter(function (s) { return s.categories.indexOf(quote.categoryId) !== -1 && s.status !== 'suspenso'; });
+      const company = Data.COMPANY;
+
+      const itemsRows = quote.lines.map(function (l) {
+        const item = Query.itemById(st.items, l.itemId);
+        return '<tr class="border-b border-themed last:border-0">' +
+          '<td class="px-5 py-3 font-medium text-heading">' + esc(item ? item.name : '—') + '</td>' +
+          '<td class="px-5 py-3 text-muted">' + esc(item ? item.sku : '—') + '</td>' +
+          '<td class="px-5 py-3 text-right text-body">' + UI.fmtNumber(l.qty) + ' <span class="text-xs text-muted">' +
+          (item ? t('units.' + item.unit, { count: l.qty }) : '') + '</span></td></tr>';
+      }).join('');
+
+      const conditions = CONDITIONS.map(function (c) {
+        return '<li class="flex gap-3">' + icon('check-circle', { size: 16, className: 'mt-0.5 shrink-0 text-success-500' }) +
+          '<div><p class="text-sm font-medium text-heading">' + t('opportunities.conditions.' + c + '.title') + '</p>' +
+          '<p class="text-xs text-muted">' + t('opportunities.conditions.' + c + '.desc') + '</p></div></li>';
+      }).join('');
+
+      const bidSection = closed
+        ? '<p class="rounded-lg bg-gray-100 px-4 py-3 text-sm text-muted dark:bg-gray-800">' + t('bid.closed') + '</p>'
+        : UI.bidForm(quote, st.items, eligible);
+
+      const html =
+        '<div class="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">' +
+        UI.breadcrumb([{ label: t('nav.home'), href: 'index.html' }, { label: t('nav.opportunities'), href: 'oportunidades.html' }, { label: quote.code }]) +
+        '<header class="mt-4"><div class="flex flex-wrap items-center gap-2">' +
+        '<span class="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">' +
+        (cat ? icon(cat.icon, { size: 12 }) : '') + esc(cat ? cat.name : '—') + '</span>' +
+        '<span class="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ' +
+        (closed ? 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300' : left <= 3 ? 'bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500' : 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400') + '">' +
+        icon('clock', { size: 11, strokeWidth: 2.4 }) + (closed ? t('opportunities.closed') : t('opportunities.daysLeft', { count: Math.max(0, left) })) + '</span></div>' +
+        '<h1 class="mt-3 text-title-sm font-bold text-heading">' + esc(quote.title) + '</h1>' +
+        '<p class="mt-2 text-sm text-muted">' + esc(quote.code) + ' · ' + t('opportunities.openedOn', { date: UI.fmtDate(quote.openedAt) }) +
+        ' · ' + t('opportunities.closesOn', { date: UI.fmtDate(quote.closesAt) }) + '</p></header>' +
+        '<div class="mt-8 grid gap-6 lg:grid-cols-3"><div class="lg:col-span-2">' +
+        '<div class="surface-card overflow-hidden rounded-2xl border">' +
+        '<h2 class="border-b border-themed px-5 py-4 text-sm font-semibold text-heading">' + t('opportunities.itemsTitle', { count: quote.lines.length }) + '</h2>' +
+        '<div class="overflow-x-auto"><table class="w-full min-w-max text-sm"><thead><tr class="border-b border-themed text-xs tracking-wide text-muted uppercase">' +
+        '<th class="px-5 py-2.5 text-left">' + t('opportunities.item') + '</th><th class="px-5 py-2.5 text-left">' + t('opportunities.sku') +
+        '</th><th class="px-5 py-2.5 text-right">' + t('opportunities.qty') + '</th></tr></thead><tbody>' + itemsRows + '</tbody></table></div></div>' +
+        '<div class="surface-card mt-6 rounded-2xl border p-5"><h2 class="text-sm font-semibold text-heading">' + t('opportunities.conditionsTitle') + '</h2>' +
+        '<ul class="mt-4 space-y-3">' + conditions + '</ul></div>' +
+        '<div class="surface-card mt-6 rounded-2xl border p-5"><h2 class="text-sm font-semibold text-heading">' + t('bid.formTitle') + '</h2>' +
+        '<p class="mt-1 mb-5 text-xs text-muted">' + t('bid.formSubtitle') + '</p>' + bidSection + '</div></div>' +
+        '<aside class="space-y-6">' +
+        '<div class="surface-card rounded-2xl border p-5"><h2 class="text-sm font-semibold text-heading">' + t('opportunities.summary') + '</h2>' +
+        '<dl class="mt-4 space-y-3 text-sm">' +
+        '<div class="flex items-center justify-between gap-2"><dt class="text-muted">' + t('opportunities.responded', { count: Query.respondedCount(quote) }) + '</dt><dd class="font-semibold text-heading">' + Query.respondedCount(quote) + '</dd></div>' +
+        '<div class="flex items-center justify-between gap-2"><dt class="text-muted">' + t('opportunities.itemsCount') + '</dt><dd class="font-semibold text-heading">' + quote.lines.length + '</dd></div>' +
+        '<div class="flex items-center justify-between gap-2"><dt class="text-muted">' + t('opportunities.deadline') + '</dt><dd class="font-semibold text-heading">' + UI.fmtDate(quote.closesAt) + '</dd></div>' +
+        '</dl></div>' +
+        '<div class="surface-card rounded-2xl border p-5"><h2 class="text-sm font-semibold text-heading">' + t('opportunities.buyerTitle') + '</h2>' +
+        '<p class="mt-3 text-sm font-medium text-heading">' + esc(company.legalName) + '</p>' +
+        '<p class="mt-1 text-xs text-muted">CNPJ ' + esc(company.cnpj) + '</p>' +
+        '<p class="mt-3 text-xs text-muted">' + esc(company.address) + '</p>' +
+        '<p class="mt-3 text-xs text-muted">' + esc(company.email) + '</p><p class="text-xs text-muted">' + esc(company.phone) + '</p></div>' +
+        '<div class="rounded-2xl border border-themed bg-brand-50 p-5 dark:bg-brand-500/10">' + icon('shield-check', { size: 20, className: 'text-brand-500' }) +
+        '<p class="mt-3 text-sm font-semibold text-heading">' + t('opportunities.integrityTitle') + '</p>' +
+        '<p class="mt-1 text-xs text-muted">' + t('opportunities.integrityDesc') + '</p>' +
+        '<a href="politica.html" class="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400">' +
+        t('nav.policy') + icon('arrow-right', { size: 13 }) + '</a></div></aside></div></div>';
+
+      document.getElementById('page').innerHTML = html;
+
+      if (!closed) {
+        const form = document.getElementById('bid-form');
+        if (form) {
+          UI.wireBidForm(form, quote, function (data) {
+            const res = PR.submitBid(quote.id, data);
+            if (res.ok) {
+              UI.notify(t('bid.success'), 'success');
+              return;
+            }
+            if (res.reason === 'suspenso') {
+              UI.notify(t('invite.block.suspenso', { name: res.supplier }), 'error');
+              return;
+            }
+            UI.notify(t('bid.error'), 'error');
+          });
+        }
+      }
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

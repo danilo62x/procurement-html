@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Criar conta — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="blank">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let loading = false;
+    let form = { name: '', org: '', email: '', password: '', accepted: false };
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      UI.setTitle(t('auth.registerTitle'));
+
+      const input = 'h-11 w-full rounded-lg border border-themed bg-gray-50 px-3 text-sm text-body outline-none focus:border-brand-300 focus-ring dark:bg-gray-900';
+
+      const body =
+        '<form id="register-form" class="space-y-4">' +
+        '<div><label class="mb-2 block text-sm font-medium text-heading">' + t('auth.name') + '</label>' +
+        '<input id="r-name" required value="' + UI.esc(form.name) + '" class="' + input + '"/></div>' +
+        '<div><label class="mb-2 block text-sm font-medium text-heading">' + t('auth.organization') + '</label>' +
+        '<input id="r-org" value="' + UI.esc(form.org) + '" class="' + input + '"/></div>' +
+        '<div><label class="mb-2 block text-sm font-medium text-heading">' + t('auth.email') + '</label>' +
+        '<input id="r-email" required type="email" value="' + UI.esc(form.email) + '" class="' + input + '"/></div>' +
+        '<div><label class="mb-2 block text-sm font-medium text-heading">' + t('auth.password') + '</label>' +
+        '<input id="r-password" required type="password" placeholder="••••••••" class="' + input + '"/></div>' +
+        '<label class="flex items-center gap-2 text-sm text-body"><input type="checkbox" id="r-accept" required ' + (form.accepted ? 'checked' : '') + ' class="h-4 w-4 rounded border-themed accent-brand-500"/>' + t('auth.terms') + '</label>' +
+        '<button type="submit" ' + (loading ? 'disabled' : '') + ' class="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-brand-500 text-sm font-medium text-white transition hover:bg-brand-600 focus-ring disabled:opacity-60">' +
+        (loading ? '<span class="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"></span>' : icon('check', { size: 18 }) + t('auth.registerCta')) +
+        '</button></form>';
+
+      const footer = t('auth.hasAccount') + ' <a href="login.html" class="font-medium text-brand-500 hover:text-brand-600">' + t('auth.loginLink') + '</a>';
+
+      document.getElementById('page').innerHTML = UI.authShell(t('auth.registerTitle'), t('auth.registerSubtitle'), body, footer);
+
+      document.getElementById('r-name').addEventListener('input', function (e) { form.name = e.target.value; });
+      document.getElementById('r-org').addEventListener('input', function (e) { form.org = e.target.value; });
+      document.getElementById('r-email').addEventListener('input', function (e) { form.email = e.target.value; });
+      document.getElementById('r-password').addEventListener('input', function (e) { form.password = e.target.value; });
+      document.getElementById('r-accept').addEventListener('change', function (e) { form.accepted = e.target.checked; });
+
+      document.getElementById('register-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        loading = true;
+        window.renderPage();
+        const ok = await Auth.register(form.name, form.email, form.password);
+        loading = false;
+        if (ok) {
+          UI.notify(t('auth.registerSuccess'), 'success');
+          window.location.href = 'app.html';
+          return;
+        }
+        window.renderPage();
+      });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

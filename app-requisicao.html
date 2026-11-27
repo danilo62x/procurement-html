@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Requisição — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let tab = 0;
+
+    function getId() {
+      return Number(new URLSearchParams(window.location.search).get('id')) || 0;
+    }
+
+    function mainCategoryOf(request, items, categories) {
+      const tally = new Map();
+      request.lines.forEach(function (l) {
+        const item = Query.itemById(items, l.itemId);
+        if (item) tally.set(item.categoryId, (tally.get(item.categoryId) || 0) + 1);
+      });
+      let best = null, bestCount = -1;
+      tally.forEach(function (count, cat) { if (count > bestCount) { best = cat; bestCount = count; } });
+      return best !== null ? best : (categories[0] ? categories[0].id : 1);
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = PR.get();
+      const request = Query.requestById(st.requests, getId());
+
+      if (!request) {
+        UI.setTitle(t('requests.notFound'));
+        document.getElementById('page').innerHTML = UI.emptyState({
+          icon: 'clipboard', title: t('requests.notFound'), description: t('requests.notFoundDesc'),
+          action: '<a href="app-requisicoes.html" class="rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-brand-600">' + t('requests.backToList') + '</a>',
+        });
+        return;
+      }
+
+      UI.setTitle(request.code);
+      const acting = Query.memberById(st.members, st.actingMemberId);
+      const state = Query.approvalState(request, st.members, st.items);
+      const requester = Query.memberById(st.members, request.requesterId);
+      const costCenter = Query.costCenterById(st.costCenters, request.costCenterId);
+      const lines = Query.resolveLines(request.lines, st.items);
+      const budget = costCenter ? Query.budgetState(costCenter, st.requests, st.orders, st.quotes, st.items) : null;
+      const canAct = request.status === 'aguardando-aprovacao' && acting !== undefined && Query.canApprove(acting, state);
+      const linkedQuote = st.quotes.find(function (q) { return q.requestIds.indexOf(request.id) !== -1; });
+      const mainCategoryId = mainCategoryOf(request, st.items, st.categories);
+      const suggested = st.suppliers.filter(function (s) { return s.categories.indexOf(mainCategoryId) !== -1 && s.status !== 'suspenso'; });
+
+      const itemsRows = lines.map(function (l) {
+        const cat = l.item ? Query.categoryById(st.categories, l.item.categoryId) : null;
+        return '<tr class="border-b border-themed last:border-0"><td class="px-4 py-3">' +
+          '<span class="block font-medium text-heading">' + esc(l.item ? l.item.name : '—') + '</span>' +
+          (l.item ? '<span class="block text-xs text-muted">' + esc(cat ? cat.name : '') + '</span>' : '') + '</td>' +
+          '<td class="px-4 py-3 text-muted">' + esc(l.item ? l.item.sku : '—') + '</td>' +
+          '<td class="px-4 py-3 text-right text-body">' + UI.fmtNumber(l.qty) + ' <span class="text-xs text-muted">' + (l.item ? t('units.' + l.item.unit, { count: l.qty }) : '') + '</span></td>' +
+          '<td class="px-4 py-3 text-right text-body">' + UI.fmt(l.refPrice) + '</td>' +
+          '<td class="px-4 py-3 text-right font-semibold text-heading">' + UI.fmt(l.total) + '</td></tr>';
+      }).join('');
+
+      const itemsTab = '<div class="overflow-x-auto"><table class="w-full min-w-max text-sm">' +
+        '<thead><tr class="border-b border-themed text-xs tracking-wide text-muted uppercase">' +
+        '<th class="px-4 py-2.5 text-left">' + t('requests.item') + '</th><th class="px-4 py-2.5 text-left">' + t('opportunities.sku') +
+        '</th><th class="px-4 py-2.5 text-right">' + t('requests.qty') + '</th><th class="px-4 py-2.5 text-right">' + t('requests.refPrice') +
+        '</th><th class="px-4 py-2.5 text-right">' + t('requests.lineTotal') + '</th></tr></thead><tbody>' + itemsRows + '</tbody>' +
+        '<tfoot><tr class="border-t border-themed bg-gray-50 dark:bg-gray-900/40"><td colspan="4" class="px-4 py-3 text-right text-sm font-semibold text-heading">' + t('requests.estimated') +
+        '</td><td class="px-4 py-3 text-right text-base font-bold text-heading">' + UI.fmt(state.value) + '</td></tr></tfoot></table></div>';
+
+      const budgetTab = costCenter && budget
+        ? '<div class="space-y-4">' + UI.budgetBar(costCenter, budget, false) + '<p class="text-xs text-muted">' + t('requests.budgetExplain') + '</p></div>'
+        : '<p class="text-sm text-muted">' + t('requests.noBudget') + '</p>';
+
+      const actionButtons = '<div class="flex flex-wrap gap-2">' +
+        (request.status === 'rascunho'
+          ? '<button type="button" id="req-submit" class="flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' + icon('send', { size: 16 }) + t('requests.sendForApproval') + '</button>'
+          : '') +
+        (request.status === 'aprovada'
+          ? '<button type="button" id="req-open-quote" class="flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' + icon('scale', { size: 16 }) + t('requests.openQuote') + '</button>'
+          : '') +
+        (linkedQuote
+          ? '<a href="app-cotacao.html?id=' + linkedQuote.id + '" class="flex h-11 items-center gap-2 rounded-lg border border-themed px-5 text-sm font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' + icon('table', { size: 16 }) + t('requests.seeQuote') + '</a>'
+          : '') + '</div>';
+
+      const header = UI.pageHeader({
+        title: request.code, subtitle: request.justification,
+        crumbs: [{ label: t('appNav.dashboard'), href: 'app.html' }, { label: t('appNav.requests'), href: 'app-requisicoes.html' }, { label: request.code }],
+        action: actionButtons,
+      });
+
+      const decisionBlock = request.status === 'aguardando-aprovacao'
+        ? '<div class="mt-5 border-t border-themed pt-5">' + (canAct
+            ? '<div class="flex flex-col gap-2 sm:flex-row"><button type="button" id="req-approve" class="flex h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-success-500 text-sm font-medium text-white transition hover:bg-success-600">' +
+              icon('check', { size: 16, strokeWidth: 2.6 }) + t('requests.approve') + '</button>' +
+              '<button type="button" id="req-reject" class="flex h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-themed text-sm font-medium text-error-600 transition hover:bg-error-50 dark:hover:bg-error-500/10">' +
+              icon('x', { size: 16, strokeWidth: 2.6 }) + t('requests.reject') + '</button></div>'
+            : '<p class="flex items-start gap-2 rounded-lg bg-warning-50 px-4 py-3 text-xs font-medium text-warning-700 dark:bg-warning-500/15 dark:text-warning-500">' +
+              icon('info', { size: 14, className: 'mt-px' }) + t('requests.cannotApprove', { acting: acting ? acting.name : '—', role: state.nextRole ? t('roles.' + state.nextRole) : '—' }) + '</p>') + '</div>'
+        : '';
+
+      document.getElementById('page').innerHTML = header +
+        '<div class="grid gap-6 xl:grid-cols-3"><div class="space-y-6 xl:col-span-2">' +
+        '<div class="surface-card rounded-2xl border p-5"><div class="flex flex-wrap items-center justify-between gap-3">' +
+        UI.reqStatusPill(request.status) + '<p class="text-sm text-muted">' + t('requests.createdOn', { date: UI.fmtDate(request.createdAt) }) + ' · ' + t('requests.neededBy', { date: UI.fmtDate(request.neededBy) }) + '</p></div>' +
+        '<dl class="mt-5 grid gap-4 sm:grid-cols-3">' +
+        '<div><dt class="text-xs text-muted">' + t('requests.requester') + '</dt><dd class="mt-1.5 flex items-center gap-2">' + UI.avatar(requester ? requester.avatar : undefined, requester ? requester.name : undefined, 'sm') + '<span class="text-sm font-medium text-heading">' + esc(requester ? requester.name : '—') + '</span></dd></div>' +
+        '<div><dt class="text-xs text-muted">' + t('requests.costCenter') + '</dt><dd class="mt-1.5 text-sm font-medium text-heading">' + (costCenter ? esc(costCenter.code) + ' · ' + esc(costCenter.name) : '—') + '</dd></div>' +
+        '<div><dt class="text-xs text-muted">' + t('requests.value') + '</dt><dd class="mt-1.5 text-sm font-bold text-heading">' + UI.fmt(state.value) + '</dd></div></dl>' +
+        '<div class="mt-5 rounded-xl border border-themed p-4"><p class="text-xs text-muted">' + t('requests.justification') + '</p><p class="mt-1.5 text-sm text-body">' + esc(request.justification) + '</p></div></div>' +
+        '<div class="surface-card overflow-hidden rounded-2xl border"><div class="px-5 pt-5">' +
+        UI.tabs([{ label: t('requests.tabItems'), icon: 'package', content: itemsTab }, { label: t('requests.tabBudget'), icon: 'chart', content: budgetTab }], tab) +
+        '</div><div class="h-5"></div></div></div>' +
+        '<aside class="space-y-6"><div class="surface-card rounded-2xl border p-5">' + UI.approvalTrail(request, st.members, state) + decisionBlock + '</div></aside></div>';
+
+      const el = document.getElementById('page');
+      const submitBtn = el.querySelector('#req-submit');
+      if (submitBtn) submitBtn.addEventListener('click', function () {
+        const res = PR.submitRequest(request.id);
+        if (res.ok) { UI.notify(t('requests.sent'), 'success'); window.renderPage(); }
+        else UI.notify(t('common.error'), 'error');
+      });
+      const approveBtn = el.querySelector('#req-approve');
+      if (approveBtn) approveBtn.addEventListener('click', function () {
+        UI.openDecisionDialog(request, acting, 'approve', function (res) {
+          if (res.ok) { UI.notify(t('requests.approved'), 'success'); window.renderPage(); return; }
+          if (res.reason === 'alcada') { UI.notify(t('requests.notYourLevel', { role: res.role ? t('roles.' + res.role) : '—' }), 'warning'); return; }
+          UI.notify(t('common.error'), 'error');
+        });
+      });
+      const rejectBtn = el.querySelector('#req-reject');
+      if (rejectBtn) rejectBtn.addEventListener('click', function () {
+        UI.openDecisionDialog(request, acting, 'reject', function (res) {
+          if (res.ok) { UI.notify(t('requests.rejected'), 'success'); window.renderPage(); return; }
+          if (res.reason === 'alcada') { UI.notify(t('requests.notYourLevel', { role: res.role ? t('roles.' + res.role) : '—' }), 'warning'); return; }
+          UI.notify(t('common.error'), 'error');
+        });
+      });
+      const quoteBtn = el.querySelector('#req-open-quote');
+      if (quoteBtn) quoteBtn.addEventListener('click', function () {
+        UI.openQuoteFromRequestDialog(request, mainCategoryId, suggested, function (res) {
+          if (res.ok) {
+            UI.notify(t('quotes.opened'), 'success');
+            window.location.href = 'app-cotacao.html?id=' + res.id;
+            return;
+          }
+          if (res.reason === 'suspenso') { UI.notify(t('invite.block.suspenso', { name: res.supplier }), 'error'); return; }
+          UI.notify(t('common.error'), 'error');
+        });
+      });
+      window.onTabChange = function (i) { tab = i; };
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

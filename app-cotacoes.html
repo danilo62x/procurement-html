@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Cotações — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const STATUSES = ['aberta', 'encerrada', 'cancelada'];
+    let search = '';
+    let status = 'aberta';
+    let categoryId = 'all';
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('quotes.title'));
+
+      const st = PR.get();
+      const now = new Date();
+      const term = search.trim().toLowerCase();
+
+      const rows = st.quotes
+        .filter(function (q) { return status === 'all' || q.status === status; })
+        .filter(function (q) { return categoryId === 'all' || q.categoryId === Number(categoryId); })
+        .filter(function (q) { return !term || q.title.toLowerCase().indexOf(term) !== -1 || q.code.toLowerCase().indexOf(term) !== -1; })
+        .map(function (q) { return { quote: q, map: Query.comparisonMap(q) }; })
+        .sort(function (a, b) { return new Date(b.quote.openedAt) - new Date(a.quote.openedAt); });
+      const filtered = search !== '' || status !== 'aberta' || categoryId !== 'all';
+
+      const header = UI.pageHeader({
+        title: t('quotes.title'), subtitle: t('quotes.subtitle'),
+        action: '<a href="app-requisicoes.html" class="flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' +
+          icon('plus', { size: 17 }) + t('quotes.newFromRequest') + '</a>',
+      });
+
+      const filters = UI.filterBar({
+        search: true, searchValue: search, searchPlaceholder: t('quotes.searchPlaceholder'),
+        children:
+          UI.filterSelect({ name: 'status', label: t('common.status'), value: status, options: [{ value: 'all', label: t('common.all') }].concat(STATUSES.map(function (s) { return { value: s, label: t('quoteStatus.' + s) }; })) }) +
+          UI.filterSelect({ name: 'category', label: t('common.category'), value: categoryId, options: [{ value: 'all', label: t('common.all') }].concat(st.categories.map(function (c) { return { value: String(c.id), label: c.name }; })) }),
+        action: '<span class="text-sm text-muted">' + t('quotes.showing', { count: rows.length }) + '</span>',
+      });
+
+      let body;
+      if (rows.length === 0) {
+        body = UI.emptyState({
+          icon: 'scale', title: t('quotes.emptyTitle'), description: filtered ? t('quotes.emptyFiltered') : t('quotes.emptyDesc'),
+          action: filtered ? '<button type="button" id="quotes-clear" class="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-600">' + t('common.clearFilters') + '</button>' : '',
+        });
+      } else {
+        const cards = rows.map(function (row) {
+          const q = row.quote, map = row.map;
+          const cat = Query.categoryById(st.categories, q.categoryId);
+          const left = Query.daysUntil(q.closesAt, now);
+          const winner = Query.supplierById(st.suppliers, q.winnerId);
+          const responded = Query.respondedCount(q);
+          return '<article class="surface-card flex flex-col rounded-2xl border p-5"><div class="flex flex-wrap items-start justify-between gap-3">' +
+            '<div class="min-w-0"><div class="flex flex-wrap items-center gap-2">' + UI.quoteStatusPill(q.status) +
+            '<span class="inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">' +
+            (cat ? icon(cat.icon, { size: 11 }) : '') + esc(cat ? cat.name : '—') + '</span>' +
+            (q.publicCall ? '<span class="inline-flex items-center gap-1 rounded-full bg-blue-light-50 px-2.5 py-1 text-[11px] font-medium text-blue-light-700 dark:bg-blue-light-500/15 dark:text-blue-light-500">' + icon('globe', { size: 11 }) + t('quotes.publicCall') + '</span>' : '') +
+            '</div><h2 class="mt-3 text-base font-semibold text-heading">' + esc(q.title) + '</h2>' +
+            '<p class="mt-0.5 text-xs text-muted">' + esc(q.code) + ' · ' + t('quotes.openedOn', { date: UI.fmtDate(q.openedAt) }) + '</p></div>' +
+            (q.status === 'aberta' ? '<span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ' +
+              (left <= 3 ? 'bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500' : 'bg-brand-50 text-brand-600 dark:bg-brand-500/15 dark:text-brand-400') + '">' +
+              (left < 0 ? t('quotes.expired') : t('opportunities.daysLeft', { count: Math.max(0, left) })) + '</span>' : '') + '</div>' +
+            '<div class="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">' +
+            '<div><p class="text-xs text-muted">' + t('quotes.invited') + '</p><p class="mt-0.5 text-sm font-semibold text-heading">' + q.supplierIds.length + '</p></div>' +
+            '<div><p class="text-xs text-muted">' + t('quotes.responded2') + '</p><p class="mt-0.5 text-sm font-semibold ' + (responded === 0 ? 'text-warning-600 dark:text-warning-500' : 'text-heading') + '">' + responded + '</p></div>' +
+            '<div><p class="text-xs text-muted">' + t('quotes.itemsCount') + '</p><p class="mt-0.5 text-sm font-semibold text-heading">' + q.lines.length + '</p></div>' +
+            '<div><p class="text-xs text-muted">' + (q.winnerId !== null ? t('quotes.savings') : t('quotes.potential')) + '</p><p class="mt-0.5 text-sm font-semibold text-success-600 dark:text-success-500">' + UI.fmt(map.savings) + '</p></div></div>' +
+            (winner ? '<p class="mt-4 flex items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-xs font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-400">' + icon('trophy', { size: 14 }) +
+              t('quotes.winnerIs', { name: winner.name }) + (q.winnerNote ? '<span class="text-muted">· ' + t('quotes.hasNote') + '</span>' : '') + '</p>' : '') +
+            '<a href="app-cotacao.html?id=' + q.id + '" class="mt-5 flex h-10 items-center justify-center gap-2 rounded-lg border border-themed text-sm font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' +
+            icon('table', { size: 16 }) + t('quotes.openMap') + '</a></article>';
+        }).join('');
+        body = '<div class="grid gap-5 lg:grid-cols-2">' + cards + '</div>';
+      }
+
+      document.getElementById('page').innerHTML = header + filters + body;
+
+      const el = document.getElementById('page');
+      const searchInput = el.querySelector('[data-filter-search]');
+      if (searchInput) {
+        searchInput.addEventListener('input', function (e) {
+          const caret = e.target.selectionStart;
+          search = e.target.value;
+          window.renderPage();
+          const next = document.querySelector('[data-filter-search]');
+          if (next) { next.focus(); try { next.setSelectionRange(caret, caret); } catch (_) {} }
+        });
+      }
+      el.querySelectorAll('[data-filter]').forEach(function (select) {
+        select.addEventListener('change', function (e) {
+          const name = select.getAttribute('data-filter');
+          if (name === 'status') status = e.target.value; else categoryId = e.target.value;
+          window.renderPage();
+        });
+      });
+      const clear = el.querySelector('#quotes-clear');
+      if (clear) clear.addEventListener('click', function () { search = ''; status = 'aberta'; categoryId = 'all'; window.renderPage(); });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

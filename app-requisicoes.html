@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Requisições — Suprir</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/pr.js"></script>
+  <script src="assets/js/cart.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const STATUSES = ['rascunho', 'aguardando-aprovacao', 'aprovada', 'recusada', 'em-cotacao', 'atendida'];
+    const PAGE_SIZE = 8;
+    let search = '';
+    let status = 'all';
+    let costCenterFilter = 'all';
+    let requesterFilter = 'all';
+    let page = 1;
+    let openedFromQuery = false;
+
+    function handleDecision(id, ok) {
+      const t = UI.t;
+      const st = PR.get();
+      const acting = Query.memberById(st.members, st.actingMemberId);
+      if (!acting) return;
+      const note = ok ? t('requests.defaultApproveNote') : t('requests.defaultRejectNote');
+      const res = ok ? PR.approveRequest(id, acting.id, note) : PR.rejectRequest(id, acting.id, note);
+      if (res.ok) {
+        UI.notify(ok ? t('requests.approved') : t('requests.rejected'), 'success');
+        window.renderPage();
+        return;
+      }
+      if (res.reason === 'alcada') {
+        UI.notify(t('requests.notYourLevel', { role: res.role ? t('roles.' + res.role) : '—' }), 'warning');
+        return;
+      }
+      UI.notify(t('common.error'), 'error');
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      UI.setTitle(t('requests.title'));
+
+      const st = PR.get();
+      const acting = Query.memberById(st.members, st.actingMemberId);
+      const term = search.trim().toLowerCase();
+
+      const rows = st.requests
+        .filter(function (r) { return status === 'all' || r.status === status; })
+        .filter(function (r) { return costCenterFilter === 'all' || r.costCenterId === Number(costCenterFilter); })
+        .filter(function (r) { return requesterFilter === 'all' || r.requesterId === Number(requesterFilter); })
+        .filter(function (r) { return !term || r.code.toLowerCase().indexOf(term) !== -1 || r.justification.toLowerCase().indexOf(term) !== -1; })
+        .map(function (r) { return { request: r, state: Query.approvalState(r, st.members, st.items) }; })
+        .sort(function (a, b) { return new Date(b.request.createdAt) - new Date(a.request.createdAt); });
+
+      const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+      if (page > totalPages) page = totalPages;
+      const current = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+      const filtered = status !== 'all' || costCenterFilter !== 'all' || requesterFilter !== 'all' || search !== '';
+
+      const header = UI.pageHeader({
+        title: t('requests.title'),
+        subtitle: t('requests.subtitle'),
+        action: '<button type="button" id="req-new" class="flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white transition hover:bg-brand-600">' +
+          icon('plus', { size: 17 }) + t('requests.new') + '</button>',
+      });
+
+      const actingBar = '<div class="surface-card mb-5 flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center">' +
+        '<div class="flex items-center gap-2 text-sm text-muted">' + icon('shield-check', { size: 16 }) + t('requests.actingLabel') + '</div>' +
+        '<select id="acting-select" class="focus-ring rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-body">' +
+        st.members.map(function (m) {
+          return '<option value="' + m.id + '" ' + (m.id === st.actingMemberId ? 'selected' : '') + '>' + esc(m.name) + ' — ' + t('roles.' + m.role) +
+            (m.limit > 0 ? ' (' + UI.fmt(m.limit) + ')' : '') + '</option>';
+        }).join('') + '</select>' +
+        '<p class="text-xs text-muted sm:ml-auto">' + t('requests.actingHint') + '</p></div>';
+
+      const filters = UI.filterBar({
+        search: true,
+        searchValue: search,
+        searchPlaceholder: t('requests.searchPlaceholder'),
+        children:
+          UI.filterSelect({ name: 'status', label: t('common.status'), value: status, options: [{ value: 'all', label: t('common.all') }].concat(STATUSES.map(function (s) { return { value: s, label: t('reqStatus.' + s) }; })) }) +
+          UI.filterSelect({ name: 'costCenter', label: t('requests.costCenter'), value: costCenterFilter, options: [{ value: 'all', label: t('common.all') }].concat(st.costCenters.map(function (c) { return { value: String(c.id), label: c.code }; })) }) +
+          UI.filterSelect({ name: 'requester', label: t('requests.requester'), value: requesterFilter, options: [{ value: 'all', label: t('common.all') }].concat(st.members.map(function (m) { return { value: String(m.id), label: m.name }; })) }),
+        action: '<span class="text-sm text-muted">' + t('requests.showing', { count: rows.length }) + '</span>',
+      });
+
+      let body;
+      if (rows.length === 0) {
+        body = '<div class="surface-card rounded-2xl border">' + UI.emptyState({
+          icon: 'clipboard', title: t('requests.emptyTitle'), description: filtered ? t('requests.emptyFiltered') : t('requests.emptyDesc'),
+          action: filtered ? '<button type="button" id="req-clear" class="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-brand-600">' + t('common.clearFilters') + '</button>' : '',
+        }) + '</div>';
+      } else {
+        const rowsHtml = current.map(function (row) {
+          const r = row.request, state = row.state;
+          const member = Query.memberById(st.members, r.requesterId);
+          const cc = Query.costCenterById(st.costCenters, r.costCenterId);
+          const actionable = r.status === 'aguardando-aprovacao' && acting !== undefined && Query.canApprove(acting, state);
+          return '<tr class="border-b border-themed last:border-0">' +
+            '<td class="px-4 py-3"><a href="app-requisicao.html?id=' + r.id + '" class="font-medium text-brand-600 hover:underline dark:text-brand-400">' + esc(r.code) + '</a>' +
+            '<p class="mt-0.5 max-w-[240px] truncate text-xs text-muted">' + esc(r.justification) + '</p></td>' +
+            '<td class="px-4 py-3"><span class="flex items-center gap-2">' + UI.avatar(member ? member.avatar : undefined, member ? member.name : undefined, 'xs') +
+            '<span class="text-body">' + esc(member ? member.name : '—') + '</span></span></td>' +
+            '<td class="px-4 py-3 text-body">' + esc(cc ? cc.code : '—') + '<span class="block text-xs text-muted">' + esc(cc ? cc.name : '') + '</span></td>' +
+            '<td class="px-4 py-3 text-right font-semibold text-heading">' + UI.fmt(state.value) + '</td>' +
+            '<td class="px-4 py-3">' + UI.reqStatusPill(r.status) + '</td>' +
+            '<td class="px-4 py-3">' + (r.status === 'aguardando-aprovacao'
+              ? '<span class="text-xs text-warning-600 dark:text-warning-500">' + t('requests.waitingRole', { role: state.nextRole ? t('roles.' + state.nextRole) : '—' }) + '</span>'
+              : '<span class="text-xs text-muted">' + t('requests.neededBy', { date: UI.fmtDate(r.neededBy) }) + '</span>') + '</td>' +
+            '<td class="px-4 py-3"><div class="flex items-center justify-end gap-2">' +
+            (r.status === 'aguardando-aprovacao'
+              ? '<button type="button" data-approve="' + r.id + '" ' + (actionable ? '' : 'disabled') + ' title="' + (actionable ? '' : esc(t('requests.notYourLevelShort'))) + '" class="flex h-8 items-center gap-1.5 rounded-lg bg-success-500 px-3 text-xs font-medium text-white transition hover:bg-success-600 disabled:cursor-not-allowed disabled:opacity-40">' +
+                icon('check', { size: 13, strokeWidth: 2.6 }) + t('requests.approve') + '</button>' +
+                '<button type="button" data-reject="' + r.id + '" ' + (actionable ? '' : 'disabled') + ' title="' + (actionable ? '' : esc(t('requests.notYourLevelShort'))) + '" class="flex h-8 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-error-600 transition hover:bg-error-50 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-error-500/10">' +
+                icon('x', { size: 13, strokeWidth: 2.6 }) + t('requests.reject') + '</button>'
+              : '') +
+            '<a href="app-requisicao.html?id=' + r.id + '" class="flex h-8 w-8 items-center justify-center rounded-lg border border-themed text-muted transition hover:text-heading" aria-label="' + esc(t('common.open')) + '">' + icon('chevron-right', { size: 15 }) + '</a></div></td></tr>';
+        }).join('');
+
+        body = '<div class="surface-card overflow-hidden rounded-xl border"><div class="overflow-x-auto"><table class="w-full min-w-max text-sm">' +
+          '<thead><tr class="border-b border-themed text-xs tracking-wide text-muted uppercase">' +
+          '<th class="px-4 py-3 text-left">' + t('requests.code') + '</th><th class="px-4 py-3 text-left">' + t('requests.requester') +
+          '</th><th class="px-4 py-3 text-left">' + t('requests.costCenter') + '</th><th class="px-4 py-3 text-right">' + t('requests.value') +
+          '</th><th class="px-4 py-3 text-left">' + t('common.status') + '</th><th class="px-4 py-3 text-left">' + t('requests.waitingOn') +
+          '</th><th class="px-4 py-3 text-right">' + t('common.actions') + '</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div></div>' +
+          '<div class="mt-5">' + UI.pagination(page, totalPages) + '</div>';
+      }
+
+      document.getElementById('page').innerHTML = header + actingBar + filters + body;
+
+      const el = document.getElementById('page');
+      const searchInput = el.querySelector('[data-filter-search]');
+      if (searchInput) {
+        searchInput.addEventListener('input', function (e) {
+          const caret = e.target.selectionStart;
+          search = e.target.value; page = 1;
+          window.renderPage();
+          const next = document.querySelector('[data-filter-search]');
+          if (next) { next.focus(); try { next.setSelectionRange(caret, caret); } catch (_) {} }
+        });
+      }
+      el.querySelectorAll('[data-filter]').forEach(function (select) {
+        select.addEventListener('change', function (e) {
+          const name = select.getAttribute('data-filter');
+          if (name === 'status') status = e.target.value;
+          else if (name === 'costCenter') costCenterFilter = e.target.value;
+          else requesterFilter = e.target.value;
+          page = 1;
+          window.renderPage();
+        });
+      });
+      const clear = el.querySelector('#req-clear');
+      if (clear) clear.addEventListener('click', function () { search = ''; status = 'all'; costCenterFilter = 'all'; requesterFilter = 'all'; page = 1; window.renderPage(); });
+      const actingSelect = el.querySelector('#acting-select');
+      if (actingSelect) actingSelect.addEventListener('change', function (e) { PR.setActingMember(Number(e.target.value)); });
+      el.querySelectorAll('[data-approve]').forEach(function (btn) { btn.addEventListener('click', function () { handleDecision(Number(btn.getAttribute('data-approve')), true); }); });
+      el.querySelectorAll('[data-reject]').forEach(function (btn) { btn.addEventListener('click', function () { handleDecision(Number(btn.getAttribute('data-reject')), false); }); });
+      window.onPageChange = function (p) { page = Math.max(1, Math.min(totalPages, p)); window.renderPage(); };
+      const newBtn = el.querySelector('#req-new');
+      if (newBtn) {
+        newBtn.addEventListener('click', function () {
+          UI.openRequestDialog(function (created, submitted) {
+            UI.notify(submitted ? t('requests.createdSent', { code: created.code }) : t('requests.createdDraft', { code: created.code }), 'success');
+            window.renderPage();
+          });
+        });
+      }
+
+      if (!openedFromQuery && new URLSearchParams(window.location.search).get('nova') === '1') {
+        openedFromQuery = true;
+        UI.openRequestDialog(function (created, submitted) {
+          UI.notify(submitted ? t('requests.createdSent', { code: created.code }) : t('requests.createdDraft', { code: created.code }), 'success');
+          window.renderPage();
+        });
+      }
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>
